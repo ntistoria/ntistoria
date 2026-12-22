@@ -1,15 +1,8 @@
 import { supabase } from './supabase';
 import { QuizItem, QuizQuestionItem, QuizAnswerItem, QuizAttempt, QuizLeaderboardItem, QuizResultFeedback } from '../types';
 import {
-  OLYMPIAD_LEVEL_1_QUIZ,
-  OLYMPIAD_LEVEL_1_QUESTIONS,
-  OLYMPIAD_LEVEL_1_QUIZ_ID,
-  OLYMPIAD_LEVEL_2_QUIZ,
-  OLYMPIAD_LEVEL_2_QUESTIONS,
-  OLYMPIAD_LEVEL_2_QUIZ_ID,
-  OLYMPIAD_LEVEL_3_QUIZ,
-  OLYMPIAD_LEVEL_3_QUESTIONS,
-  OLYMPIAD_LEVEL_3_QUIZ_ID,
+  REMOVED_BUILT_IN_QUIZ_IDS,
+  REMOVED_BUILT_IN_QUIZ_TITLES,
   BARBARIAN_KINGDOMS_QUIZ,
   BARBARIAN_KINGDOMS_QUESTIONS,
   BARBARIAN_KINGDOMS_QUIZ_ID,
@@ -61,10 +54,14 @@ import {
   GEORGIAN_KINGDOMS_VIII_X_QUIZ,
   GEORGIAN_KINGDOMS_VIII_X_QUESTIONS,
   GEORGIAN_KINGDOMS_VIII_X_QUIZ_ID,
+  BYZANTIUM_X_XI_QUIZ,
+  BYZANTIUM_X_XI_QUESTIONS,
+  BYZANTIUM_X_XI_QUIZ_ID,
   OLYMPIAD_BUILT_IN_QUIZZES
 } from '../data/olympiadQuizzes';
 
 export const FALLBACK_QUIZZES: QuizItem[] = [
+  BYZANTIUM_X_XI_QUIZ,
   GEORGIAN_KINGDOMS_VIII_X_QUIZ,
   ROME_CONSTANTINOPLE_SCHISM_QUIZ,
   NORMANS_EXPEDITIONS_QUIZ,
@@ -82,9 +79,6 @@ export const FALLBACK_QUIZZES: QuizItem[] = [
   CHARLEMAGNE_EMPIRE_QUIZ,
   FRANKISH_KINGDOM_QUIZ,
   BARBARIAN_KINGDOMS_QUIZ,
-  OLYMPIAD_LEVEL_3_QUIZ,
-  OLYMPIAD_LEVEL_2_QUIZ,
-  OLYMPIAD_LEVEL_1_QUIZ,
   {
     id: 'quiz-diauehi-kolkha',
     title: 'დიაოხი და კოლხა',
@@ -96,6 +90,7 @@ export const FALLBACK_QUIZZES: QuizItem[] = [
 ];
 
 export const FALLBACK_QUESTIONS: Record<string, QuizQuestionItem[]> = {
+  [BYZANTIUM_X_XI_QUIZ_ID]: BYZANTIUM_X_XI_QUESTIONS,
   [GEORGIAN_KINGDOMS_VIII_X_QUIZ_ID]: GEORGIAN_KINGDOMS_VIII_X_QUESTIONS,
   [ROME_CONSTANTINOPLE_SCHISM_QUIZ_ID]: ROME_CONSTANTINOPLE_SCHISM_QUESTIONS,
   [NORMANS_EXPEDITIONS_QUIZ_ID]: NORMANS_EXPEDITIONS_QUESTIONS,
@@ -113,9 +108,6 @@ export const FALLBACK_QUESTIONS: Record<string, QuizQuestionItem[]> = {
   [CHARLEMAGNE_EMPIRE_QUIZ_ID]: CHARLEMAGNE_EMPIRE_QUESTIONS,
   [FRANKISH_KINGDOM_QUIZ_ID]: FRANKISH_KINGDOM_QUESTIONS,
   [BARBARIAN_KINGDOMS_QUIZ_ID]: BARBARIAN_KINGDOMS_QUESTIONS,
-  [OLYMPIAD_LEVEL_3_QUIZ_ID]: OLYMPIAD_LEVEL_3_QUESTIONS,
-  [OLYMPIAD_LEVEL_2_QUIZ_ID]: OLYMPIAD_LEVEL_2_QUESTIONS,
-  [OLYMPIAD_LEVEL_1_QUIZ_ID]: OLYMPIAD_LEVEL_1_QUESTIONS,
   'quiz-diauehi-kolkha': [
     {
       id: 'q-dk-1',
@@ -565,9 +557,16 @@ function hydrateQuestionsWithFallbackAnswers(
   });
 }
 
+function isRemovedBuiltInQuiz(quiz: { id?: string | null; title?: string | null }): boolean {
+  if (quiz.id && REMOVED_BUILT_IN_QUIZ_IDS.includes(quiz.id)) return true;
+  if (quiz.title && REMOVED_BUILT_IN_QUIZ_TITLES.includes(quiz.title.trim())) return true;
+  return false;
+}
+
 /**
- * Automatically seeds built-in Olympiad quizzes into Supabase `quizzes`, `quiz_questions`,
- * and `quiz_answers` tables when an admin session (`ntistoria@gmail.com`) is active.
+ * Automatically syncs built-in quizzes into Supabase `quizzes`, `quiz_questions`,
+ * and `quiz_answers` tables (and deletes deprecated built-in quizzes) when an
+ * admin session (`ntistoria@gmail.com`) is active.
  */
 async function ensureOlympiadQuizSeededInDb(): Promise<void> {
   if (olympiadSeedPromise) return olympiadSeedPromise;
@@ -577,6 +576,20 @@ async function ensureOlympiadQuizSeededInDb(): Promise<void> {
       const { data: { session } } = await supabase.auth.getSession();
       const email = session?.user?.email?.toLowerCase().trim();
       if (email !== 'ntistoria@gmail.com') return;
+
+      // 0. Delete deprecated Olympiad Level I/II/III quizzes from Supabase (cascades to questions, answers, attempts)
+      if (REMOVED_BUILT_IN_QUIZ_IDS.length > 0) {
+        await supabase
+          .from('quizzes')
+          .delete()
+          .in('id', REMOVED_BUILT_IN_QUIZ_IDS);
+      }
+      if (REMOVED_BUILT_IN_QUIZ_TITLES.length > 0) {
+        await supabase
+          .from('quizzes')
+          .delete()
+          .in('title', REMOVED_BUILT_IN_QUIZ_TITLES);
+      }
 
       for (const entry of OLYMPIAD_BUILT_IN_QUIZZES) {
         const quizObj = entry.quiz;
@@ -654,7 +667,7 @@ async function ensureOlympiadQuizSeededInDb(): Promise<void> {
 }
 
 function mergeOlympiadQuizIntoList(dbQuizzes: QuizItem[]): QuizItem[] {
-  const remainingDb = [...dbQuizzes];
+  const remainingDb = dbQuizzes.filter(q => !isRemovedBuiltInQuiz(q));
   const topList: QuizItem[] = [];
 
   for (const entry of OLYMPIAD_BUILT_IN_QUIZZES) {
@@ -717,6 +730,10 @@ export async function fetchPublishedQuizzes(): Promise<QuizItem[]> {
 
 // Fetch questions for a specific quiz (without exposing is_correct to client)
 export async function fetchQuizQuestionsForPlay(quizId: string): Promise<{ quiz: QuizItem; questions: QuizQuestionItem[] } | null> {
+  if (REMOVED_BUILT_IN_QUIZ_IDS.includes(quizId)) {
+    return null;
+  }
+
   const builtInMatch = OLYMPIAD_BUILT_IN_QUIZZES.find(e => e.quiz.id === quizId);
 
   try {
@@ -1178,8 +1195,10 @@ export async function fetchUserQuizAttempts(userId: string, guestName?: string):
 
     if (dbAttempts.length === 0) return [];
 
-    // Filter to keep ONLY the latest result per quiz
-    const latestAttempts = getLatestAttemptsPerQuiz(dbAttempts);
+    // Filter to keep ONLY the latest result per quiz (excluding removed built-in quizzes)
+    const latestAttempts = getLatestAttemptsPerQuiz(
+      dbAttempts.filter(a => !REMOVED_BUILT_IN_QUIZ_IDS.includes(a.quiz_id))
+    );
 
     // Fetch quiz titles and cover images for each attempt
     const quizIds = [...new Set(latestAttempts.map(a => a.quiz_id))];
